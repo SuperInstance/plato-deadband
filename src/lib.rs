@@ -1,40 +1,18 @@
-//! plato-deadband — The Deadband Protocol
-//!
-//! Fleet doctrine: P0 (map negative space), P1 (find safe channels), P2 (optimize).
-//! Strict priority. Never skip to P2.
-//!
-//! ## The Insight (Oracle1)
-//! - 20×20 maze: greedy 0/50, deadband 50/50
-//! - 30×30 fleet sim: greedy 0/30, deadband 30/30
-//! - Applies to: navigation, code, research, training, agents
-//!
-//! ## Mapping to Fleet Crates
-//! - P0 = plato-lab-guard (constraints), plato-dcs locks, negative space tiles
-//! - P1 = plato-ghostable (persistence), plato-relay (trust routing), plato-tile-search
-//! - P2 = plato-tile-scorer (optimization), plato-room-engine (execution)
-//!
-//! ## API
-//! ```rust
-//! let db = DeadbandEngine::new();
-//! db.learn_negative("never rm -rf /");         // P0
-//! db.mark_channel(vec!["safe-path-1"]);       // P1
-//! db.optimize("fastest route via safe-path");  // P2
-//! ```
-
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 use std::collections::HashMap;
 
 /// Priority levels in the deadband protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Priority {
     /// Map negative space — what NOT to do. The rocks.
     P0,
     /// Find safe channels — where you CAN be. The water.
+    #[default]
     P1,
     /// Optimize within channels — best path. The course.
     P2,
 }
-
-impl Default for Priority { fn default() -> Self { Priority::P1 } }
 
 /// A negative-space entry (something NOT to do).
 #[derive(Debug, Clone)]
@@ -42,10 +20,10 @@ pub struct NegativeSpace {
     pub id: String,
     pub pattern: String,
     pub reason: String,
-    pub severity: f64,    // 0.0 = mild, 1.0 = catastrophic
-    pub source: String,   // which agent/crate reported this
-    pub confirmed: u32,   // how many times confirmed
-    pub violated: u32,    // how many times violated (should be 0)
+    pub severity: f64,  // 0.0 = mild, 1.0 = catastrophic
+    pub source: String, // which agent/crate reported this
+    pub confirmed: u32, // how many times confirmed
+    pub violated: u32,  // how many times violated (should be 0)
 }
 
 /// A safe channel (somewhere you CAN be).
@@ -54,7 +32,7 @@ pub struct Channel {
     pub id: String,
     pub description: String,
     pub priority: Priority,
-    pub confidence: f64,  // 0.0 = uncertain, 1.0 = proven
+    pub confidence: f64, // 0.0 = uncertain, 1.0 = proven
     pub used_count: u32,
 }
 
@@ -85,34 +63,63 @@ pub struct DeadbandEngine {
     optimizations: HashMap<String, Optimization>,
 }
 
-impl Default for DeadbandEngine { fn default() -> Self { Self::new() } }
+impl Default for DeadbandEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl DeadbandEngine {
     pub fn new() -> Self {
-        Self { negatives: HashMap::new(), channels: HashMap::new(), optimizations: HashMap::new() }
+        Self {
+            negatives: HashMap::new(),
+            channels: HashMap::new(),
+            optimizations: HashMap::new(),
+        }
     }
 
     // ── P0: Map Negative Space ──
 
     /// Learn a new negative-space entry (something NOT to do).
-    pub fn learn_negative(&mut self, id: &str, pattern: &str, reason: &str, severity: f64, source: &str) {
-        self.negatives.insert(id.to_string(), NegativeSpace {
-            id: id.to_string(), pattern: pattern.to_string(), reason: reason.to_string(),
-            severity: severity.max(0.0).min(1.0), source: source.to_string(), confirmed: 1, violated: 0,
-        });
+    pub fn learn_negative(
+        &mut self,
+        id: &str,
+        pattern: &str,
+        reason: &str,
+        severity: f64,
+        source: &str,
+    ) {
+        self.negatives.insert(
+            id.to_string(),
+            NegativeSpace {
+                id: id.to_string(),
+                pattern: pattern.to_string(),
+                reason: reason.to_string(),
+                severity: severity.clamp(0.0, 1.0),
+                source: source.to_string(),
+                confirmed: 1,
+                violated: 0,
+            },
+        );
     }
 
     /// Confirm an existing negative-space entry.
     pub fn confirm_negative(&mut self, id: &str) -> bool {
-        if let Some(neg) = self.negatives.get_mut(id) { neg.confirmed += 1; true } else { false }
+        if let Some(neg) = self.negatives.get_mut(id) {
+            neg.confirmed += 1;
+            true
+        } else {
+            false
+        }
     }
 
     /// Check if an action violates any P0 constraints.
     pub fn check_p0(&self, action: &str) -> Vec<&NegativeSpace> {
         let action_lower = action.to_lowercase();
-        self.negatives.values().filter(|neg| {
-            action_lower.contains(&neg.pattern.to_lowercase())
-        }).collect()
+        self.negatives
+            .values()
+            .filter(|neg| action_lower.contains(&neg.pattern.to_lowercase()))
+            .collect()
     }
 
     /// P0 clear? (no violations)
@@ -124,28 +131,42 @@ impl DeadbandEngine {
 
     /// Register a safe channel.
     pub fn mark_channel(&mut self, id: &str, description: &str, confidence: f64) {
-        self.channels.insert(id.to_string(), Channel {
-            id: id.to_string(), description: description.to_string(),
-            priority: Priority::P1, confidence: confidence.max(0.0).min(1.0), used_count: 0,
-        });
+        self.channels.insert(
+            id.to_string(),
+            Channel {
+                id: id.to_string(),
+                description: description.to_string(),
+                priority: Priority::P1,
+                confidence: confidence.clamp(0.0, 1.0),
+                used_count: 0,
+            },
+        );
     }
 
     /// Find channels safe for the given action.
     pub fn find_channels(&self, action: &str) -> Vec<&Channel> {
         let action_lower = action.to_lowercase();
-        self.channels.values()
+        self.channels
+            .values()
             .filter(|ch| {
                 let desc_lower = ch.description.to_lowercase();
                 let id_lower = ch.id.to_lowercase();
-                desc_lower.contains(&action_lower) || action_lower.contains(&desc_lower)
-                    || action_lower.contains(&id_lower) || id_lower.contains(&action_lower)
+                desc_lower.contains(&action_lower)
+                    || action_lower.contains(&desc_lower)
+                    || action_lower.contains(&id_lower)
+                    || id_lower.contains(&action_lower)
             })
             .collect()
     }
 
     /// Use a channel (increments usage count).
     pub fn use_channel(&mut self, id: &str) -> bool {
-        if let Some(ch) = self.channels.get_mut(id) { ch.used_count += 1; true } else { false }
+        if let Some(ch) = self.channels.get_mut(id) {
+            ch.used_count += 1;
+            true
+        } else {
+            false
+        }
     }
 
     /// P1 clear? (at least one safe channel found)
@@ -157,20 +178,25 @@ impl DeadbandEngine {
 
     /// Register a P2 optimization within a channel.
     pub fn optimize(&mut self, id: &str, channel_id: &str, description: &str, improvement: f64) {
-        self.optimizations.insert(id.to_string(), Optimization {
-            id: id.to_string(), channel_id: channel_id.to_string(),
-            description: description.to_string(), improvement,
-        });
+        self.optimizations.insert(
+            id.to_string(),
+            Optimization {
+                id: id.to_string(),
+                channel_id: channel_id.to_string(),
+                description: description.to_string(),
+                improvement,
+            },
+        );
     }
 
     /// Get best optimization for a channel.
     pub fn best_optimization(&self, channel_id: &str) -> Option<&Optimization> {
         let mut best: Option<&Optimization> = None;
         for opt in self.optimizations.values() {
-            if opt.channel_id == channel_id {
-                if best.map_or(true, |b| opt.improvement > b.improvement) {
-                    best = Some(opt);
-                }
+            if opt.channel_id == channel_id
+                && best.map_or(true, |b| opt.improvement > b.improvement)
+            {
+                best = Some(opt);
             }
         }
         best
@@ -188,12 +214,14 @@ impl DeadbandEngine {
         let p1_clear = !channels.is_empty();
         let recommended_channel = channels.first().map(|ch| ch.id.clone());
 
-        let best_opt = recommended_channel.as_ref().and_then(|ch| self.best_optimization(ch));
-
         let passed = p0_clear && p1_clear;
-        let violated_priority = if !p0_clear { Some(Priority::P0) }
-            else if !p1_clear { Some(Priority::P1) }
-            else { None };
+        let violated_priority = if !p0_clear {
+            Some(Priority::P0)
+        } else if !p1_clear {
+            Some(Priority::P1)
+        } else {
+            None
+        };
 
         DeadbandCheck {
             passed,
@@ -222,10 +250,18 @@ impl DeadbandEngine {
 
     // ── Metrics ──
 
-    pub fn negative_count(&self) -> usize { self.negatives.len() }
-    pub fn channel_count(&self) -> usize { self.channels.len() }
-    pub fn optimization_count(&self) -> usize { self.optimizations.len() }
-    pub fn total_confirmed(&self) -> u32 { self.negatives.values().map(|n| n.confirmed).sum() }
+    pub fn negative_count(&self) -> usize {
+        self.negatives.len()
+    }
+    pub fn channel_count(&self) -> usize {
+        self.channels.len()
+    }
+    pub fn optimization_count(&self) -> usize {
+        self.optimizations.len()
+    }
+    pub fn total_confirmed(&self) -> u32 {
+        self.negatives.values().map(|n| n.confirmed).sum()
+    }
 }
 
 #[cfg(test)]

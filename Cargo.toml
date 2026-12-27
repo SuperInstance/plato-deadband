@@ -1,6 +1,7 @@
 [package]
+documentation = "https://docs.rs/plato-deadband"
 name = "plato-deadband"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.75"
 description = "Deadband Protocol engine — P0 rock / P1 channel / P2 optimize priority governance with urgency scaling"
