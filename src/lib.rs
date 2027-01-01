@@ -1,30 +1,5 @@
-//! plato-deadband — The Deadband Protocol
-//!
-//! Fleet doctrine: P0 (map negative space), P1 (find safe channels), P2 (optimize).
-//! Strict priority. Never skip to P2.
-//!
-//! ## The Insight (Oracle1)
-//! - 20×20 maze: greedy 0/50, deadband 50/50
-//! - 30×30 fleet sim: greedy 0/30, deadband 30/30
-//! - Applies to: navigation, code, research, training, agents
-//!
-//! ## Mapping to Fleet Crates
-//! - P0 = plato-lab-guard (constraints), plato-dcs locks, negative space tiles
-//! - P1 = plato-ghostable (persistence), plato-relay (trust routing), plato-tile-search
-//! - P2 = plato-tile-scorer (optimization), plato-room-engine (execution)
-//!
-//! ## API
-//! ```rust
-//! use plato_deadband::DeadbandEngine;
-//!
-//! let mut db = DeadbandEngine::new();
-//! db.learn_negative("n1", "rm -rf /", "destructive", 1.0, "audit");   // P0
-//! db.mark_channel("c1", "safe-path-1", 0.9);                          // P1
-//! db.optimize("o1", "c1", "fastest route via safe-path", 0.5);        // P2
-//! assert!(db.p0_clear("cargo build"));
-//! assert!(!db.p0_clear("sudo rm -rf / now"));
-//! ```
-
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 use std::collections::HashMap;
 
 /// Priority levels in the deadband protocol.
