@@ -95,7 +95,12 @@ impl DeadbandEngine {
                 id: id.to_string(),
                 pattern: pattern.to_string(),
                 reason: reason.to_string(),
-                severity: severity.clamp(0.0, 1.0),
+                severity: {
+                    // max/min chain (NaN collapses to 0.0) kept deliberately:
+                    // clamp() would instead propagate NaN into the record.
+                    #[allow(clippy::manual_clamp)]
+                    severity.max(0.0).min(1.0)
+                },
                 source: source.to_string(),
                 confirmed: 1,
                 violated: 0,
@@ -137,7 +142,10 @@ impl DeadbandEngine {
                 id: id.to_string(),
                 description: description.to_string(),
                 priority: Priority::P1,
-                confidence: confidence.clamp(0.0, 1.0),
+                confidence: {
+                    #[allow(clippy::manual_clamp)] // same NaN policy as above
+                    confidence.max(0.0).min(1.0)
+                },
                 used_count: 0,
             },
         );
@@ -213,6 +221,10 @@ impl DeadbandEngine {
         let channels = self.find_channels(action);
         let p1_clear = !channels.is_empty();
         let recommended_channel = channels.first().map(|ch| ch.id.clone());
+
+        let _best_opt = recommended_channel
+            .as_ref()
+            .and_then(|ch| self.best_optimization(ch));
 
         let passed = p0_clear && p1_clear;
         let violated_priority = if !p0_clear {
